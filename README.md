@@ -70,7 +70,7 @@ npm run android:build
 
 ## Optional: web version on GitHub Pages
 
-Enable *Settings → Pages → Source: GitHub Actions*. Each push to `main` then deploys `www/`.
+Enable *Settings → Pages → Source: GitHub Actions*. Each push then deploys `www/` to https://zerocodejustvibes.github.io/SBB-trAIn/.
 
 ## Project layout
 

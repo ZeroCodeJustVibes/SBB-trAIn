@@ -1,10 +1,10 @@
 name: Web app (GitHub Pages)
 
 # Optional: publishes the web version so you can try it on any phone browser.
-# Enable once in repo Settings -> Pages -> Source: "GitHub Actions".
+# Enable once in repo Settings -> Pages -> Source: "GitHub Actions", then re-run this workflow.
 on:
   push:
-    branches: [main]
+    branches: [main, 'claude/**']
   workflow_dispatch:
 
 permissions:
