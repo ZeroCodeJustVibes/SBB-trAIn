@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#d30000" />
+  <title>trAIn – fastest way there</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><span class="logo">⇄</span> tr<b>AI</b>n</div>
+    <div class="tag">Fastest way there – walking included</div>
+  </header>
+
+  <main>
+    <form id="form" class="card search" autocomplete="off">
+      <div class="field-row">
+        <div class="field">
+          <label for="from">From</label>
+          <div class="input-wrap">
+            <input id="from" placeholder="Station or stop" required />
+            <button type="button" id="locate" class="icon-btn" title="Use my location" aria-label="Use my location">◎</button>
+          </div>
+          <ul class="suggest" id="from-suggest" role="listbox"></ul>
+        </div>
+        <button type="button" id="swap" class="swap" title="Swap" aria-label="Swap from and to">⇅</button>
+        <div class="field">
+          <label for="to">To</label>
+          <div class="input-wrap"><input id="to" placeholder="Station or stop" required /></div>
+          <ul class="suggest" id="to-suggest" role="listbox"></ul>
+        </div>
+      </div>
+
+      <div class="when">
+        <div class="seg" role="radiogroup" aria-label="Departure">
+          <button type="button" class="seg-btn active" data-when="now">Leave now</button>
+          <button type="button" class="seg-btn" data-when="later">Leave at…</button>
+        </div>
+        <input type="datetime-local" id="datetime" hidden />
+      </div>
+
+      <div class="sliders">
+        <div class="slider">
+          <label for="walkEnd">Walk at the end, up to <output id="walkEndOut">15</output> min</label>
+          <input type="range" id="walkEnd" min="0" max="30" step="1" value="15" />
+        </div>
+        <div class="slider">
+          <label for="walkStart">Walk at the start, up to <output id="walkStartOut">5</output> min</label>
+          <input type="range" id="walkStart" min="0" max="30" step="1" value="5" />
+        </div>
+        <div class="speed">
+          <span>Walking pace</span>
+          <div class="seg small" role="radiogroup" aria-label="Walking pace">
+            <button type="button" class="seg-btn" data-speed="4">Relaxed</button>
+            <button type="button" class="seg-btn active" data-speed="5">Normal</button>
+            <button type="button" class="seg-btn" data-speed="6">Brisk</button>
+          </div>
+        </div>
+      </div>
+
+      <button type="submit" id="go" class="go">Find fastest connection</button>
+    </form>
+
+    <div id="status" class="status" aria-live="polite"></div>
+    <section id="results" class="results"></section>
+    <p class="foot">Timetable &amp; realtime data: SBB / opentransportdata.swiss via transport.opendata.ch.
+      Walking times are estimated from distance; check the map link for the real path.</p>
+  </main>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

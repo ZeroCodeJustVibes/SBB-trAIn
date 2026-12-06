@@ -1,0 +1,8 @@
+{
+  "appId": "ch.train.fastest",
+  "appName": "trAIn",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

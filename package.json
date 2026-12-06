@@ -1,0 +1,20 @@
+{
+  "name": "sbb-train",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Swiss train connection finder that also considers walking to/from nearby stations to get you there fastest.",
+  "type": "module",
+  "scripts": {
+    "start": "npx --yes serve www -l 8080",
+    "test": "node --test test/*.test.mjs",
+    "android:sync": "npx cap sync android",
+    "android:build": "npx cap sync android && cd android && ./gradlew assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.0",
+    "@capacitor/core": "^7.4.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.0"
+  }
+}
