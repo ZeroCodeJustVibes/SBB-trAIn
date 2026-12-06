@@ -167,9 +167,33 @@ function makeOption(legs, ctx, firstDep, endStop, endArr, endWalkMin) {
   };
 }
 
+/** Identity of a trip: where you board, and which vehicles you ride to which stop. */
 function signature(o) {
-  const rides = o.legs.filter((l) => l.type === 'ride').map((l) => `${l.line}@${l.dep}`).join('|');
-  return `${o.startWalk ? o.startWalk.to?.id : '-'}>${rides}>${o.endStop?.id}`;
+  const rides = o.legs.filter((l) => l.type === 'ride').map((l) => `${l.line}@${l.dep}>${l.to?.id}`).join('|');
+  return `${o.startWalk ? o.startWalk.to?.id : '-'}>${rides}`;
+}
+
+/** Prefer a's version of the same trip over b's? */
+function preferable(a, b) {
+  // SBB's own footpath (exact street routing) beats our distance-based estimate
+  const est = (o) => (o.endWalk ? 1 : 0);
+  if (est(a) !== est(b)) return est(a) < est(b);
+  if (a.arriveAt !== b.arriveAt) return a.arriveAt < b.arriveAt;
+  if (a.walkTotal !== b.walkTotal) return a.walkTotal < b.walkTotal;
+  if (!!a.isStandard !== !!b.isStandard) return !!a.isStandard;
+  return a.transfers < b.transfers;
+}
+
+function dedupe(list, keyFn, prefer = preferable, keepStd = true) {
+  const byKey = new Map();
+  for (const o of list) {
+    const k = keyFn(o);
+    const prev = byKey.get(k);
+    if (!prev) { byKey.set(k, o); continue; }
+    const keep = prefer(o, prev) ? o : prev;
+    byKey.set(k, keepStd ? { ...keep, isStandard: !!(o.isStandard || prev.isStandard) } : keep);
+  }
+  return [...byKey.values()];
 }
 
 /**
@@ -177,15 +201,13 @@ function signature(o) {
  * An option is dominated if another lets you leave no earlier AND arrive no later.
  */
 export function rankOptions(all, { notBefore = -Infinity, max = 8 } = {}) {
-  const byKey = new Map();
-  for (const o of all) {
-    if (o.leaveAt < notBefore) continue;
-    const k = signature(o);
-    const prev = byKey.get(k);
-    if (!prev || o.arriveAt < prev.arriveAt) byKey.set(k, { ...o, isStandard: o.isStandard || prev?.isStandard });
-    else if (o.isStandard) prev.isStandard = true;
-  }
-  const opts = [...byKey.values()];
+  // 1. same vehicles, only the final walk differs (SBB footpath vs our estimate)
+  let opts = dedupe(all.filter((o) => o.leaveAt >= notBefore), signature);
+  // 2. same first train, same leave & arrive minute: only the last-mile choice differs
+  const firstRide = (o) => { const r = o.legs.find((l) => l.type === 'ride'); return r ? `${r.line}@${r.dep}` : 'walk'; };
+  // (keep the SBB-suggested variant so its badge stays truthful)
+  opts = dedupe(opts, (o) => `${o.leaveAt}|${o.arriveAt}|${firstRide(o)}`,
+    (a, b) => (!!a.isStandard !== !!b.isStandard ? !!a.isStandard : preferable(a, b)), false);
   const better = (a, b) => // is a at least as good as b on every axis, strictly on one?
     a.arriveAt <= b.arriveAt && a.leaveAt >= b.leaveAt && a.transfers <= b.transfers && a.walkTotal <= b.walkTotal &&
     (a.arriveAt < b.arriveAt || a.leaveAt > b.leaveAt || a.transfers < b.transfers || a.walkTotal < b.walkTotal);
