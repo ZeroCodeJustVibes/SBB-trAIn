@@ -144,8 +144,19 @@ export function optionsFromLegs(legs, ctx) {
   }
   // the connection may end with an internal walk leg
   const last = legs[legs.length - 1];
-  if (last.type === 'walk') consider(last.to, last.arr, legs);
+  // Only accept it when SBB's walk already ends at the destination: stacking our own walk
+  // estimate on top of SBB's walk ("walk 19 › walk ~11") is never what you want.
+  if (last.type === 'walk' && (last.to?.id === ctx.dest.id || walkMinutes(last.to, ctx.dest.point, ctx.speed) === 0)) {
+    consider(last.to, last.arr, legs);
+  }
   return out;
+}
+
+/** Minutes of walking after the last vehicle (SBB's own footpaths). */
+function trailingWalk(legs) {
+  let n = 0;
+  for (let i = legs.length - 1; i >= 0 && legs[i].type === 'walk'; i--) n += legs[i].minutes || 0;
+  return n;
 }
 
 function makeOption(legs, ctx, firstDep, endStop, endArr, endWalkMin) {
@@ -162,67 +173,71 @@ function makeOption(legs, ctx, firstDep, endStop, endArr, endWalkMin) {
     endStop,
     transfers: Math.max(0, rides.length - 1),
     walkTotal: startWalk + endWalkMin + legs.reduce((n, l) => n + (l.type === 'walk' ? l.minutes || 0 : 0), 0),
+    finalWalk: endWalkMin + trailingWalk(legs),
     // what the SBB app itself would show: straight from your stop to your stop
     isStandard: startWalk === 0 && endWalkMin === 0 && usedFullConnection && ctx.isPrimaryQuery,
   };
 }
 
-/** Identity of a trip: where you board, and which vehicles you ride to which stop. */
-function signature(o) {
-  const rides = o.legs.filter((l) => l.type === 'ride').map((l) => `${l.line}@${l.dep}>${l.to?.id}`).join('|');
-  return `${o.startWalk ? o.startWalk.to?.id : '-'}>${rides}`;
+/** The vehicle you actually board: one card per boarded vehicle. */
+function boardKey(o) {
+  const r = o.legs.find((l) => l.type === 'ride');
+  return r ? `${r.from?.id}|${r.line}|${r.dep}` : 'walk-only';
 }
 
-/** Prefer a's version of the same trip over b's? */
-function preferable(a, b) {
-  // SBB's own footpath (exact street routing) beats our distance-based estimate
-  const est = (o) => (o.endWalk ? 1 : 0);
-  if (est(a) !== est(b)) return est(a) < est(b);
+/** Among variants of the same boarded train, which one goes on the card? */
+function fasterVariant(a, b) {
   if (a.arriveAt !== b.arriveAt) return a.arriveAt < b.arriveAt;
+  const est = (o) => (o.endWalk ? 1 : 0); // SBB's street-routed walk beats our estimate
+  if (est(a) !== est(b)) return est(a) < est(b);
   if (a.walkTotal !== b.walkTotal) return a.walkTotal < b.walkTotal;
   if (!!a.isStandard !== !!b.isStandard) return !!a.isStandard;
   return a.transfers < b.transfers;
 }
 
-function dedupe(list, keyFn, prefer = preferable, keepStd = true) {
-  const byKey = new Map();
-  for (const o of list) {
-    const k = keyFn(o);
-    const prev = byKey.get(k);
-    if (!prev) { byKey.set(k, o); continue; }
-    const keep = prefer(o, prev) ? o : prev;
-    byKey.set(k, keepStd ? { ...keep, isStandard: !!(o.isStandard || prev.isStandard) } : keep);
-  }
-  return [...byKey.values()];
-}
-
 /**
- * Deduplicate, drop impossible (already gone) and dominated options, sort by arrival.
- * An option is dominated if another lets you leave no earlier AND arrive no later.
+ * Turn all raw options into the cards to show:
+ *   1. drop trains you can no longer catch and walks longer than you allowed,
+ *   2. one card per boarded train: its fastest way to the destination
+ *      (if the SBB app would use that train more slowly, the card remembers that instead
+ *      of becoming a second card),
+ *   3. drop cards that leave earlier AND arrive later than another card,
+ *   4. sort by arrival.
  */
-export function rankOptions(all, { notBefore = -Infinity, max = 8 } = {}) {
-  // 1. same vehicles, only the final walk differs (SBB footpath vs our estimate)
-  let opts = dedupe(all.filter((o) => o.leaveAt >= notBefore), signature);
-  // 2. same first train, same leave & arrive minute: only the last-mile choice differs
-  const firstRide = (o) => { const r = o.legs.find((l) => l.type === 'ride'); return r ? `${r.line}@${r.dep}` : 'walk'; };
-  // (keep the SBB-suggested variant so its badge stays truthful)
-  opts = dedupe(opts, (o) => `${o.leaveAt}|${o.arriveAt}|${firstRide(o)}`,
-    (a, b) => (!!a.isStandard !== !!b.isStandard ? !!a.isStandard : preferable(a, b)), false);
-  const better = (a, b) => // is a at least as good as b on every axis, strictly on one?
+export function rankOptions(all, { notBefore = -Infinity, maxWalkEnd = Infinity, max = 8 } = {}) {
+  const catchable = all.filter((o) => o.leaveAt >= notBefore);
+  // What the SBB app suggests is the baseline, even if it makes you walk more than you allowed.
+  const standards = catchable.filter((o) => o.isStandard).sort((a, b) => a.arriveAt - b.arriveAt);
+  const allowed = catchable.filter((o) => (o.finalWalk ?? 0) <= maxWalkEnd);
+
+  const groups = new Map();
+  for (const o of allowed) {
+    const k = boardKey(o);
+    const prev = groups.get(k);
+    if (!prev || fasterVariant(o, prev)) groups.set(k, o);
+  }
+  let cards = [...groups.values()].map((o) => {
+    const sbb = standards.find((s) => boardKey(s) === boardKey(o));
+    const card = { ...o, isStandard: !!(o.isStandard || (sbb && sbb.arriveAt === o.arriveAt)) };
+    if (sbb && sbb.arriveAt > o.arriveAt) card.sbbSameTrain = { arriveAt: sbb.arriveAt };
+    return card;
+  });
+
+  // A card is pointless if another one lets you leave no earlier and arrive no later
+  // (with no more changes and no more walking).
+  const dominates = (a, b) =>
     a.arriveAt <= b.arriveAt && a.leaveAt >= b.leaveAt && a.transfers <= b.transfers && a.walkTotal <= b.walkTotal &&
     (a.arriveAt < b.arriveAt || a.leaveAt > b.leaveAt || a.transfers < b.transfers || a.walkTotal < b.walkTotal);
-  // looser domination on time only, but keep alternatives with fewer transfers/walking
-  const timeDominated = (a, b) => a.arriveAt <= b.arriveAt && a.leaveAt >= b.leaveAt &&
-    (a.arriveAt < b.arriveAt || a.leaveAt > b.leaveAt) && a.transfers <= b.transfers && a.walkTotal <= b.walkTotal;
-  const kept = opts.filter((b) => !opts.some((a) => a !== b && (better(a, b) || timeDominated(a, b))));
-  kept.sort((a, b) => a.arriveAt - b.arriveAt || b.leaveAt - a.leaveAt || a.transfers - b.transfers || a.walkTotal - b.walkTotal);
+  cards = cards.filter((b) => !cards.some((a) => a !== b && dominates(a, b)));
+  cards.sort((a, b) => a.arriveAt - b.arriveAt || b.leaveAt - a.leaveAt || a.transfers - b.transfers || a.walkTotal - b.walkTotal);
+  const result = cards.slice(0, max);
 
-  const result = kept.slice(0, max);
-  // Always include the best "standard" (SBB-app style) option for comparison.
-  const std = opts.filter((o) => o.isStandard).sort((a, b) => a.arriveAt - b.arriveAt)[0];
-  let standard = std || null;
-  if (std && !result.some((o) => signature(o) === signature(std))) result.push({ ...std, comparisonOnly: true });
-  result.sort((a, b) => a.arriveAt - b.arriveAt || b.leaveAt - a.leaveAt);
+  // Show the SBB app's best suggestion for comparison, unless its train already has a card.
+  const standard = standards[0] || null;
+  if (standard && !result.some((o) => boardKey(o) === boardKey(standard))) {
+    result.push({ ...standard, comparisonOnly: true });
+    result.sort((a, b) => a.arriveAt - b.arriveAt || b.leaveAt - a.leaveAt);
+  }
   return { options: result, standard };
 }
 
@@ -357,6 +372,9 @@ export async function plan(q, { api = defaultApi, onProgress = () => {}, signal 
     const { oc, primaryQuery, conns } = r.value;
     for (const c of conns) {
       const legs = normalizeConnection(c);
+      // We walked to a nearby stop and SBB then sends us walking again ("walk 5 › walk 6"):
+      // pointless, the route from the main start already covers this.
+      if (oc.walk > 0 && legs[0]?.type === 'walk') continue;
       const opts = optionsFromLegs(legs, {
         origin: { point: originPoint }, startStop: oc.stop, startWalk: oc.walk,
         dest, maxWalkEnd: q.maxWalkEnd, speed,
@@ -374,12 +392,12 @@ export async function plan(q, { api = defaultApi, onProgress = () => {}, signal 
       legs: [], walkOnly: true, startWalk: null,
       endWalk: { minutes: walkAll, from: { ...originPoint, name: q.origin.name }, to: destPoint },
       leaveAt: q.departAt, departAt: q.departAt, arriveAt: q.departAt + walkAll * MIN,
-      endStop: { id: q.dest.id, name: q.dest.name }, transfers: 0, walkTotal: walkAll, isStandard: false,
+      endStop: { id: q.dest.id, name: q.dest.name }, transfers: 0, walkTotal: walkAll, finalWalk: 0, isStandard: false,
     });
   }
 
   const notBefore = q.isNow ? Date.now() - MIN : -Infinity;
-  const ranked = rankOptions(all, { notBefore });
+  const ranked = rankOptions(all, { notBefore, maxWalkEnd: q.maxWalkEnd });
   return {
     ...ranked,
     stats: {

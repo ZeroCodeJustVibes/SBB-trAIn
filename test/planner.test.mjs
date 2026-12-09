@@ -101,20 +101,36 @@ test('plan() combines start-walk, end-walk and direct queries with a fake API', 
   assert.equal(res.standard.arriveAt, at(32), 'SBB-style route arrives 21 min later');
 });
 
-test('no duplicates: same train with SBB footpath vs our walk estimate, and same-time last-mile variants', () => {
+test('one card per boarded train: variants of the same train are merged into its fastest one', () => {
   const H = { id: 'H', name: 'Horw' }, K = { id: 'K', name: 'Kriens' };
   const train = { type: 'ride', line: 'S4', category: 'S', from: A, to: H, dep: at(0), arr: at(6), stops: [] };
-  const sbbWalk = { leaveAt: at(0), arriveAt: at(16), transfers: 0, walkTotal: 10, endStop: K, isStandard: true,
+  // SBB app: same train, then walk 10 min (SBB footpath)
+  const sbbWalk = { leaveAt: at(0), arriveAt: at(16), transfers: 0, walkTotal: 10, finalWalk: 10, endStop: K, isStandard: true,
     legs: [train, { type: 'walk', from: H, to: K, dep: at(6), arr: at(16), minutes: 10 }] };
-  const ourWalk = { leaveAt: at(0), arriveAt: at(16), transfers: 0, walkTotal: 10, endStop: H,
+  // our estimate for the same walk
+  const ourWalk = { leaveAt: at(0), arriveAt: at(16), transfers: 0, walkTotal: 10, finalWalk: 10, endStop: H,
     endWalk: { minutes: 10 }, legs: [train] };
+  // same train, then a tram: faster
   const tram = (line) => ({ type: 'ride', line, category: 'T', from: H, to: K, dep: at(8), arr: at(12), stops: [] });
-  const viaT8 = { leaveAt: at(0), arriveAt: at(12), transfers: 1, walkTotal: 0, endStop: K, legs: [train, tram('T8')] };
-  const viaB33 = { leaveAt: at(0), arriveAt: at(12), transfers: 1, walkTotal: 0, endStop: K, isStandard: true, legs: [train, tram('B33')] };
+  const viaT8 = { leaveAt: at(0), arriveAt: at(12), transfers: 1, walkTotal: 0, finalWalk: 0, endStop: K, legs: [train, tram('T8')] };
+  const viaB33 = { leaveAt: at(0), arriveAt: at(12), transfers: 1, walkTotal: 0, finalWalk: 0, endStop: K, legs: [train, tram('B33')] };
+  // a different, later train
+  const later = { ...viaT8, leaveAt: at(10), arriveAt: at(22), legs: [{ ...train, dep: at(10) }, tram('T8')] };
 
-  const { options } = rankOptions([sbbWalk, ourWalk, viaT8, viaB33]);
-  const keys = options.map((o) => `${o.leaveAt}-${o.arriveAt}`);
-  assert.equal(new Set(keys).size, keys.length, 'no two cards with the same times');
-  assert.ok(options.some((o) => o.legs.some((l) => l.type === 'walk')), 'keeps the SBB footpath version');
-  assert.equal(options.find((o) => o.arriveAt === at(12)).legs[1].line, 'B33', 'keeps the SBB-suggested variant');
+  const { options } = rankOptions([sbbWalk, ourWalk, viaT8, viaB33, later]);
+  assert.equal(options.length, 2, 'one card per train');
+  const first = options[0];
+  assert.equal(first.arriveAt, at(12), 'the card shows the fastest variant of that train');
+  assert.deepEqual(first.sbbSameTrain, { arriveAt: at(16) }, 'and remembers that the SBB app arrives later with it');
+  assert.ok(!options.some((o) => o.comparisonOnly), 'no extra comparison card for a train already shown');
+});
+
+test('walking limit applies to SBB footpaths too; over-limit SBB route stays as baseline only', () => {
+  const train = (dep) => ({ type: 'ride', line: 'IC', category: 'IC', from: A, to: B, dep: at(dep), arr: at(dep + 30), stops: [] });
+  const longWalk = { leaveAt: at(0), arriveAt: at(50), transfers: 0, walkTotal: 20, finalWalk: 20, endStop: X, isStandard: true,
+    legs: [train(0), { type: 'walk', from: B, to: X, dep: at(30), arr: at(50), minutes: 20 }] };
+  const ok = { leaveAt: at(5), arriveAt: at(45), transfers: 1, walkTotal: 3, finalWalk: 3, endStop: X, legs: [train(5)] };
+  const { options, standard } = rankOptions([longWalk, ok], { maxWalkEnd: 15 });
+  assert.equal(standard.arriveAt, at(50));
+  assert.ok(!options.some((o) => o.finalWalk > 15 && !o.comparisonOnly), 'no regular card over the limit');
 });

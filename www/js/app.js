@@ -185,6 +185,7 @@ function renderResults(res, q) {
       badges.push(`<span class="badge sbb">${o === fastest ? 'Same as SBB app' : 'What the SBB app suggests'}</span>`);
     }
     if (o.walkOnly) badges.push('<span class="badge">Just walk</span>');
+    if (o.comparisonOnly) badges.push('<span class="badge">For comparison</span>');
 
     const lastRide = [...o.legs].reverse().find((l) => l.type === 'ride');
     const firstRide = o.legs.find((l) => l.type === 'ride');
@@ -194,6 +195,10 @@ function renderResults(res, q) {
     if (lastRide && o.endWalk) sub.push(`get off at <b>${esc(lastRide.to.name)}</b>`);
     sub.push(o.transfers === 0 ? 'no changes' : `${o.transfers} change${o.transfers > 1 ? 's' : ''}`);
     if (o.walkTotal) sub.push(`${o.walkTotal} min walking`);
+    if (o.sbbSameTrain) {
+      sub.push(`SBB app routes this train to arrive <b>${fmtTime(o.sbbSameTrain.arriveAt)}</b>
+        (${Math.round((o.sbbSameTrain.arriveAt - o.arriveAt) / MIN)} min later)`);
+    }
 
     return `<article class="card opt ${o === fastest ? 'best' : ''} ${o.comparisonOnly ? 'cmp' : ''}" data-i="${i}">
       <div class="badges">${badges.join('')}</div>
